@@ -57,20 +57,20 @@
 
   // Fusionne les captures : a la jonction, la plus longue suite de lignes identiques
   // (fin de la capture precedente = debut de la suivante) ne compte qu'une fois.
-  function fusionner(captures) {
+  // tolerance : pour la video, une ligne mal lue sur 4 dans un long chevauchement
+  // n'empeche pas de le reconnaitre (les images d'une video se recouvrent beaucoup).
+  function fusionner(captures, tolerance) {
     const resultat = [];
     for (const capture of captures) {
       let chevauchement = 0;
       const max = Math.min(resultat.length, capture.length);
       for (let k = max; k > 0; k--) {
-        let egal = true;
-        for (let i = 0; i < k; i++) {
-          if (resultat[resultat.length - k + i].signature !== capture[i].signature) {
-            egal = false;
-            break;
-          }
+        const permis = tolerance ? Math.floor((k - 1) / 3) : 0;
+        let ecarts = 0;
+        for (let i = 0; i < k && ecarts <= permis; i++) {
+          if (resultat[resultat.length - k + i].signature !== capture[i].signature) ecarts++;
         }
-        if (egal) {
+        if (ecarts <= permis) {
           chevauchement = k;
           break;
         }
@@ -133,10 +133,28 @@
 
   // Recadre (zone en fractions 0..1), agrandit, passe en niveaux de gris et met
   // le texte en noir sur fond blanc : c'est ce que l'OCR lit le mieux.
-  function preparer(img, zone) {
+  // Dimensions d'une image, d'une video ou d'un canvas.
+  function dimensions(source) {
+    return {
+      l: source.naturalWidth || source.videoWidth || source.width,
+      h: source.naturalHeight || source.videoHeight || source.height,
+    };
+  }
+
+  // Rectangle source (en pixels) correspondant a la zone choisie.
+  function rectangle(source, zone) {
     const z = zone || { x: 0, y: 0, l: 1, h: 1 };
-    const sx = Math.round(z.x * img.naturalWidth), sy = Math.round(z.y * img.naturalHeight);
-    const sl = Math.max(1, Math.round(z.l * img.naturalWidth)), sh = Math.max(1, Math.round(z.h * img.naturalHeight));
+    const d = dimensions(source);
+    return {
+      sx: Math.round(z.x * d.l),
+      sy: Math.round(z.y * d.h),
+      sl: Math.max(1, Math.round(z.l * d.l)),
+      sh: Math.max(1, Math.round(z.h * d.h)),
+    };
+  }
+
+  function preparer(img, zone) {
+    const { sx, sy, sl, sh } = rectangle(img, zone);
     const echelle = Math.min(4, Math.max(1, 2400 / sl));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(sl * echelle);
@@ -190,10 +208,12 @@
   }
 
   // Regroupe les mots lus en lignes d'apres leur position verticale.
-  function lignesDepuisMots(mots) {
+  // Une ligne dont le texte touche le haut ou le bas de l'image est coupee : on l'ignore,
+  // elle est entiere sur la capture voisine.
+  function lignesDepuisMots(mots, hauteur) {
     const tries = mots
       .filter((m) => m.text && m.text.trim())
-      .map((m) => ({ texte: m.text.trim(), x: m.bbox.x0, y: (m.bbox.y0 + m.bbox.y1) / 2, h: m.bbox.y1 - m.bbox.y0 }))
+      .map((m) => ({ texte: m.text.trim(), x: m.bbox.x0, y0: m.bbox.y0, y1: m.bbox.y1, y: (m.bbox.y0 + m.bbox.y1) / 2, h: m.bbox.y1 - m.bbox.y0 }))
       .sort((a, b) => a.y - b.y);
     const lignes = [];
     for (const m of tries) {
@@ -201,7 +221,21 @@
       if (derniere && Math.abs(derniere.y - m.y) < Math.max(derniere.h, m.h) * 0.6) derniere.mots.push(m);
       else lignes.push({ y: m.y, h: m.h, mots: [m] });
     }
-    return lignes.map((l) => l.mots.sort((a, b) => a.x - b.x).map((m) => m.texte).join(" "));
+    const marge = 2;
+    return lignes
+      .filter((l) => !l.mots.some((m) => m.y0 <= marge || m.y1 >= hauteur - marge))
+      .map((l) => l.mots.sort((a, b) => a.x - b.x).map((m) => m.texte).join(" "));
+  }
+
+  // OCR d'une image (ou d'une image de video) -> lignes de monture de cette image.
+  async function lireSource(w, source, zone) {
+    const canvas = preparer(source, zone);
+    const { data } = await w.recognize(canvas, {}, { blocks: true });
+    const mots = [];
+    for (const bloc of data.blocks || [])
+      for (const para of bloc.paragraphs || [])
+        for (const ligne of para.lines || []) mots.push(...(ligne.words || []));
+    return analyserCapture(lignesDepuisMots(mots, canvas.height));
   }
 
   // fichiers : File[] dans l'ordre de defilement. Renvoie les lignes de monture fusionnees.
@@ -211,18 +245,96 @@
     for (const [i, f] of fichiers.entries()) {
       progression && progression({ etape: "capture", index: i, total: fichiers.length });
       const img = await chargerImage(f);
-      const { data } = await w.recognize(preparer(img, zone), {}, { blocks: true });
-      const mots = [];
-      for (const bloc of data.blocks || [])
-        for (const para of bloc.paragraphs || [])
-          for (const ligne of para.lines || []) mots.push(...(ligne.words || []));
-      captures.push(analyserCapture(lignesDepuisMots(mots)));
+      captures.push(await lireSource(w, img, zone));
       URL.revokeObjectURL(img.src);
     }
     return fusionner(captures);
   }
 
-  const api = { analyserLigne, analyserCapture, fusionner, lireCaptures };
+  // ---------------------------------------------------------------- video
+  function chargerVideo(fichier) {
+    return new Promise((resoudre, rejeter) => {
+      const video = document.createElement("video");
+      video.muted = true;
+      video.preload = "auto";
+      video.playsInline = true;
+      video.onloadeddata = () => resoudre(video);
+      video.onerror = () => rejeter(new Error(`Video illisible par ce navigateur : ${fichier.name} (essayez MP4 ou WebM)`));
+      video.src = URL.createObjectURL(fichier);
+    });
+  }
+
+  function allerA(video, t) {
+    return new Promise((resoudre) => {
+      video.onseeked = () => resoudre();
+      video.currentTime = t;
+    });
+  }
+
+  // Miniature en niveaux de gris de la zone, pour mesurer le mouvement entre deux instants.
+  function miniature(video, zone, ctx) {
+    const { sx, sy, sl, sh } = rectangle(video, zone);
+    ctx.drawImage(video, sx, sy, sl, sh, 0, 0, ctx.canvas.width, ctx.canvas.height);
+    const p = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+    const g = new Uint8Array(p.length / 4);
+    for (let i = 0, j = 0; i < p.length; i += 4, j++) g[j] = (p[i] + p[i + 1] + p[i + 2]) / 3;
+    return g;
+  }
+
+  function ecart(a, b) {
+    if (!a || !b) return Infinity;
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]);
+    return s / a.length;
+  }
+
+  // Premiere image de la video, pour choisir la zone. Renvoie une URL d'image.
+  async function apercuVideo(fichier) {
+    const video = await chargerVideo(fichier);
+    await allerA(video, Math.min(0.1, video.duration / 2 || 0));
+    const d = dimensions(video);
+    const c = document.createElement("canvas");
+    c.width = d.l;
+    c.height = d.h;
+    c.getContext("2d").drawImage(video, 0, 0);
+    URL.revokeObjectURL(video.src);
+    return c.toDataURL("image/png");
+  }
+
+  // Video de la liste qu'on fait defiler. On regarde la video tous les `pas` secondes ;
+  // on lit les instants ou la liste est immobile (image nette) et qui montrent du nouveau.
+  async function lireVideo(fichier, zone, progression, pas = 0.25) {
+    const w = await demarrerMoteur((m) => progression && progression({ etape: "moteur", ...m }));
+    const video = await chargerVideo(fichier);
+    const duree = video.duration;
+    if (!isFinite(duree) || duree <= 0) throw new Error("Duree de la video inconnue.");
+
+    const ctx = Object.assign(document.createElement("canvas"), { width: 64, height: 96 }).getContext("2d", { willReadFrequently: true });
+    const IMMOBILE = 1.5, NOUVEAU = 1.0, ATTENTE_MAX = 1.0;
+    const captures = [];
+    let precedente = null, derniereLue = null, tDerniereLue = -Infinity, lues = 0;
+
+    for (let t = 0; t <= duree + 1e-6; t += pas) {
+      const instant = Math.min(t, Math.max(0, duree - 0.05));
+      await allerA(video, instant);
+      const mini = miniature(video, zone, ctx);
+      const immobile = ecart(mini, precedente) < IMMOBILE;
+      const nouveau = ecart(mini, derniereLue) > NOUVEAU;
+      const fin = t + pas > duree;
+      precedente = mini;
+      progression && progression({ etape: "video", temps: instant, duree, lues });
+      if (nouveau && (immobile || fin || instant - tDerniereLue >= ATTENTE_MAX)) {
+        captures.push(await lireSource(w, video, zone));
+        derniereLue = mini;
+        tDerniereLue = instant;
+        lues++;
+      }
+    }
+    URL.revokeObjectURL(video.src);
+    return fusionner(captures, true);
+  }
+
+  const api = { analyserLigne, analyserCapture, fusionner, lireCaptures, lireVideo, apercuVideo };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else racine.Lecture = api;
 })(this);

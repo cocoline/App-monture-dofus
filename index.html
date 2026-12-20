@@ -27,29 +27,52 @@
   textarea { width: 100%; min-height: 12rem; font-family: ui-monospace, monospace; font-size: .95rem; box-sizing: border-box; }
   pre { background: color-mix(in srgb, CanvasText 8%, Canvas); padding: 1rem; border-radius: 8px; overflow: auto; white-space: pre-wrap; }
   progress { width: 14rem; }
+  .choix { display: flex; gap: .5rem; margin: .5rem 0 1rem; }
+  .choix label { flex: 1; border: 2px solid GrayText; border-radius: 10px; padding: .75rem 1rem; cursor: pointer; }
+  .choix label:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .choix input { margin-right: .4rem; }
+  .choix small { display: block; color: GrayText; margin-left: 1.5rem; }
 </style>
 </head>
 <body>
 <h1>Extracteur de montures Dofus</h1>
 <p class="aide">Tout se passe dans votre navigateur : les captures ne sont envoyées nulle part.</p>
 
-<h2>1. Captures de l'étable</h2>
-<p class="aide">Ajoutez les captures <strong>dans l'ordre de défilement</strong> (de haut en bas). Les lignes répétées à la jonction de deux captures sont comptées une seule fois.</p>
-<label class="depot" id="depot">
-  Cliquez ou déposez vos captures ici (PNG, JPEG, WebP)
-  <input type="file" id="fichiers" accept="image/*" multiple hidden>
-</label>
-<ol id="liste"></ol>
+<h2>1. Source</h2>
+<div class="choix">
+  <label><input type="radio" name="mode" value="captures" checked>Des captures d'écran
+    <small>Plusieurs images de l'étable, dans l'ordre de défilement.</small></label>
+  <label><input type="radio" name="mode" value="video">Une vidéo
+    <small>Un enregistrement de l'écran pendant qu'on fait défiler la liste.</small></label>
+</div>
+
+<div id="blocCaptures">
+  <p class="aide">Ajoutez les captures <strong>dans l'ordre de défilement</strong> (de haut en bas). Les lignes répétées à la jonction de deux captures sont comptées une seule fois.</p>
+  <label class="depot" id="depot">
+    Cliquez ou déposez vos captures ici (PNG, JPEG, WebP)
+    <input type="file" id="fichiers" accept="image/*" multiple hidden>
+  </label>
+  <ol id="liste"></ol>
+</div>
+
+<div id="blocVideo" hidden>
+  <p class="aide">Filmez l'écran en faisant défiler la liste de haut en bas, <strong>en marquant une courte pause</strong> (environ une demi-seconde) à chaque fois : la lecture se fait sur les images où la liste est immobile.</p>
+  <label class="depot" id="depotVideo">
+    Cliquez ou déposez votre vidéo ici (MP4, WebM)
+    <input type="file" id="fichierVideo" accept="video/*" hidden>
+  </label>
+  <p id="nomVideo"></p>
+</div>
 
 <div id="blocZone" hidden>
   <h2>2. Zone de la liste (conseillé)</h2>
-  <p class="aide">Tracez à la souris un rectangle autour de la colonne des noms sur la première capture. La même zone sert pour toutes les captures. Sans zone, toute l'image est lue.</p>
+  <p class="aide">Tracez à la souris un rectangle autour de la liste des noms sur cette image. La même zone sert pour <span id="texteZone">toutes les captures</span>. Sans zone, toute l'image est lue.</p>
   <div id="cadre"><img id="apercu" alt="Première capture"><div id="selection" hidden></div></div>
   <div class="actions"><button type="button" id="effacerZone">Effacer la zone</button></div>
 </div>
 
 <div class="actions">
-  <button type="button" class="principal" id="lire" disabled>Lire les captures</button>
+  <button type="button" class="principal" id="lire" disabled>Lire</button>
   <button type="button" id="vider">Vider</button>
   <progress id="progression" max="1" value="0" hidden></progress>
   <span id="etat"></span>
@@ -78,7 +101,35 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const captures = [];
+  let video = null;
   let zone = null;
+  const mode = () => document.querySelector('input[name="mode"]:checked').value;
+
+  // ---------- choix captures / video
+  function majMode() {
+    const v = mode() === "video";
+    $("blocCaptures").hidden = v;
+    $("blocVideo").hidden = !v;
+    $("texteZone").textContent = v ? "toute la vidéo" : "toutes les captures";
+    effacerZone();
+    majApercu();
+  }
+  document.querySelectorAll('input[name="mode"]').forEach((r) => (r.onchange = majMode));
+
+  // Image sur laquelle on trace la zone : premiere capture ou premiere image de la video.
+  let apercuDe = null;
+  async function majApercu() {
+    const source = mode() === "video" ? video : captures[0];
+    $("lire").disabled = !source;
+    $("blocZone").hidden = !source;
+    if (!source || apercuDe === source) return;
+    apercuDe = source;
+    try {
+      $("apercu").src = mode() === "video" ? await Lecture.apercuVideo(source) : URL.createObjectURL(source);
+    } catch (e) {
+      etat(e.message, true);
+    }
+  }
 
   // ---------- liste des captures
   function afficherListe() {
@@ -109,15 +160,7 @@
       li.append(ligne);
       $("liste").append(li);
     });
-    $("lire").disabled = captures.length === 0;
-    $("blocZone").hidden = captures.length === 0;
-    if (captures.length) {
-      const url = URL.createObjectURL(captures[0]);
-      if ($("apercu").dataset.fichier !== captures[0].name) {
-        $("apercu").src = url;
-        $("apercu").dataset.fichier = captures[0].name;
-      }
-    }
+    majApercu();
   }
 
   function ajouter(fichiers) {
@@ -132,7 +175,26 @@
   depot.ondragover = (e) => { e.preventDefault(); depot.classList.add("survol"); };
   depot.ondragleave = () => depot.classList.remove("survol");
   depot.ondrop = (e) => { e.preventDefault(); depot.classList.remove("survol"); ajouter(e.dataTransfer.files); };
-  $("vider").onclick = () => { captures.length = 0; effacerZone(); afficherListe(); };
+  $("vider").onclick = () => {
+    captures.length = 0;
+    video = null;
+    $("nomVideo").textContent = "";
+    effacerZone();
+    afficherListe();
+  };
+
+  function choisirVideo(f) {
+    if (!f || !f.type.startsWith("video/")) return;
+    video = f;
+    $("nomVideo").textContent = `Vidéo : ${f.name}`;
+    effacerZone();
+    majApercu();
+  }
+  $("fichierVideo").onchange = (e) => { choisirVideo(e.target.files[0]); e.target.value = ""; };
+  const depotVideo = $("depotVideo");
+  depotVideo.ondragover = (e) => { e.preventDefault(); depotVideo.classList.add("survol"); };
+  depotVideo.ondragleave = () => depotVideo.classList.remove("survol");
+  depotVideo.ondrop = (e) => { e.preventDefault(); depotVideo.classList.remove("survol"); choisirVideo(e.dataTransfer.files[0]); };
 
   // ---------- zone de lecture (en fractions de l'image)
   const cadre = $("cadre"), sel = $("selection");
@@ -165,14 +227,20 @@
     $("progression").hidden = false;
     $("progression").value = 0;
     try {
-      const lignes = await Lecture.lireCaptures(captures, zone, (p) => {
+      const suivi = (p) => {
         if (p.etape === "moteur") {
           etat("Préparation du moteur de lecture…");
+        } else if (p.etape === "video") {
+          etat(`Lecture de la vidéo : ${Math.round(p.temps)} s / ${Math.round(p.duree)} s (${p.lues} image(s) lue(s))…`);
+          $("progression").value = p.temps / p.duree;
         } else {
           etat(`Lecture de la capture ${p.index + 1} / ${p.total}…`);
           $("progression").value = p.index / p.total;
         }
-      });
+      };
+      const lignes = mode() === "video"
+        ? await Lecture.lireVideo(video, zone, suivi)
+        : await Lecture.lireCaptures(captures, zone, suivi);
       $("lignes").value = lignes.map((l) => l.nom).join("\n");
       $("resultat").hidden = false;
       majJson();
@@ -181,7 +249,7 @@
       etat(`Erreur : ${e.message || e}`, true);
     } finally {
       $("progression").hidden = true;
-      $("lire").disabled = captures.length === 0;
+      $("lire").disabled = mode() === "video" ? !video : captures.length === 0;
     }
   };
 

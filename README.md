@@ -13,10 +13,15 @@ la lecture des captures (OCR) se fait dans la page, et les images ne sont envoy�
 
 1. Téléchargez le dossier (bouton « Code » → « Download ZIP » sur GitHub), décompressez-le.
 2. Ouvrez `index.html` dans le navigateur (double-clic).
-3. Ajoutez les captures de l'étable **dans l'ordre de défilement**.
-4. Conseillé : tracez à la souris un rectangle autour de la colonne des noms sur la première
-   capture (la même zone sert pour toutes).
-5. « Lire les captures », vérifiez/corrigez les lignes lues, puis copiez ou téléchargez le JSON.
+3. Choisissez la source :
+   - **Des captures d'écran** : ajoutez-les **dans l'ordre de défilement** (elles sont triées
+     par nom de fichier, réordonnables avec ↑ ↓) ;
+   - **Une vidéo** (MP4, WebM) : filmez l'écran en faisant défiler la liste de haut en bas,
+     avec une courte pause (≈ ½ seconde) à chaque fois. La page lit les images où la liste
+     est immobile et ne compte qu'une fois les lignes vues sur plusieurs images.
+4. Conseillé : tracez à la souris un rectangle autour de la liste des noms sur l'aperçu
+   (la même zone sert pour toutes les captures ou toute la vidéo).
+5. « Lire », vérifiez/corrigez les lignes lues, puis copiez ou téléchargez le JSON.
 
 ## Règles appliquées
 
@@ -33,7 +38,7 @@ la lecture des captures (OCR) se fait dans la page, et les images ne sont envoy�
 
 - `index.html` : la page.
 - `js/noms.js` : règles de format et de validation des noms.
-- `js/lecture.js` : OCR, repérage des lignes de monture, fusion des captures.
+- `js/lecture.js` : OCR, lecture des vidéos, repérage des lignes de monture, fusion des captures.
 - `vendor/` : [Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0 et son modèle anglais,
   intégrés pour fonctionner hors ligne (licence Apache-2.0).
 

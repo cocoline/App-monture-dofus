@@ -47,3 +47,11 @@ test("fusion des captures qui se chevauchent", () => {
   // deux montures identiques sans chevauchement : on garde les deux
   assert.equal(Lecture.fusionner([[l("FORPOORORPOPO", 1)], [l("FORPOORORPOPO", 9)]]).length, 2);
 });
+
+test("fusion video : une ligne mal lue n'empeche pas de reconnaitre le chevauchement", () => {
+  const l = (nom) => ({ nom, signature: nom });
+  const a = ["FAAAAAAAAAAAA", "FBBBBBBBBBBBB", "FCCCCCCCCCCCC", "FDDDDDDDDDDDD", "FEEEEEEEEEEEE"].map(l);
+  const b = ["FBBBBBBBBBBBB", "FCCCCCCCCCCCX", "FDDDDDDDDDDDD", "FEEEEEEEEEEEE", "FGGGGGGGGGGGG"].map(l);
+  assert.equal(Lecture.fusionner([a, b], true).length, 6);
+  assert.equal(Lecture.fusionner([a, b]).length, 10); // captures : correspondance exacte
+});
