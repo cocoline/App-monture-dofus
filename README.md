@@ -17,8 +17,9 @@ la lecture des captures (OCR) se fait dans la page, et les images ne sont envoy�
    - **Des captures d'écran** : ajoutez-les **dans l'ordre de défilement** (elles sont triées
      par nom de fichier, réordonnables avec ↑ ↓) ;
    - **Une vidéo** (MP4, WebM) : filmez l'écran en faisant défiler la liste de haut en bas,
-     avec une courte pause (≈ ½ seconde) à chaque fois. La page lit les images où la liste
-     est immobile et ne compte qu'une fois les lignes vues sur plusieurs images.
+     à la molette. La page mesure le défilement entre les images, reconstitue la liste
+     complète comme une longue capture, puis la lit : chaque ligne n'est lue qu'une fois.
+     Compter environ 1 min 30 de lecture pour une vidéo de 2 min 30 (≈ 300 montures).
 4. Conseillé : tracez à la souris un rectangle autour de la liste des noms sur l'aperçu
    (la même zone sert pour toutes les captures ou toute la vidéo).
 5. « Lire », vérifiez/corrigez les lignes lues, puis copiez ou téléchargez le JSON.

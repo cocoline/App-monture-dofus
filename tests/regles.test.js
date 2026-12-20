@@ -35,6 +35,15 @@ test("analyse d'une ligne OCR", () => {
   assert.equal(Lecture.analyserLigne("FORPOORORPO… GEN. 4 12").nom, "FORPOORORPO…");
   assert.equal(Lecture.analyserLigne("FORPOORORPO GEN. 4").nom, "FORPOORORPO…"); // ellipse non lue
   assert.equal(Lecture.analyserLigne("F0RP0ORORPOPO").nom, "FORPOORORPOPO"); // 0 lu a la place de O
+  // icone de la monture lue comme des lettres collees au nom
+  assert.equal(Lecture.analyserLigne("XMAMAMINEBPOEB GEN.3 21").nom, "MAMAMINEBPOEB");
+  assert.equal(Lecture.analyserLigne("IXMAMAMINEBPOEB GEN.3").nom, "MAMAMINEBPOEB");
+  assert.equal(Lecture.analyserLigne("NMIVIVORININEB GEN.3").nom, "MIVIVORININEB");
+  assert.equal(Lecture.analyserLigne("3.MROROPOINPOEB GEN.3 61").nom, "MROROPOINPOEB");
+  assert.equal(Lecture.analyserLigne("MAMAMINEBPOEBGN36 JOJO0JO").nom, "MAMAMINEBPOEB"); // "GEN.3" colle
+  assert.equal(Lecture.analyserLigne("FORORSAUVSAUVX GEN.1").nom, "FORORSAUVSAUV"); // signe apres le nom
+  assert.equal(Lecture.analyserLigne("FORORSAUVSAUYV GEN.1 56").nom, "FORORSAUVSAUV");
+  assert.equal(Lecture.analyserLigne("FPOPOSAUVSAULVZOO").nom, "FPOPOSAUVSAUV");
   assert.equal(Lecture.analyserLigne("MONTURES DE L ETABLE"), null);
   assert.equal(Lecture.analyserLigne("GEN. 4"), null);
 });
@@ -48,10 +57,3 @@ test("fusion des captures qui se chevauchent", () => {
   assert.equal(Lecture.fusionner([[l("FORPOORORPOPO", 1)], [l("FORPOORORPOPO", 9)]]).length, 2);
 });
 
-test("fusion video : une ligne mal lue n'empeche pas de reconnaitre le chevauchement", () => {
-  const l = (nom) => ({ nom, signature: nom });
-  const a = ["FAAAAAAAAAAAA", "FBBBBBBBBBBBB", "FCCCCCCCCCCCC", "FDDDDDDDDDDDD", "FEEEEEEEEEEEE"].map(l);
-  const b = ["FBBBBBBBBBBBB", "FCCCCCCCCCCCX", "FDDDDDDDDDDDD", "FEEEEEEEEEEEE", "FGGGGGGGGGGGG"].map(l);
-  assert.equal(Lecture.fusionner([a, b], true).length, 6);
-  assert.equal(Lecture.fusionner([a, b]).length, 10); // captures : correspondance exacte
-});

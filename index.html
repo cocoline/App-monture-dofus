@@ -56,7 +56,7 @@
 </div>
 
 <div id="blocVideo" hidden>
-  <p class="aide">Filmez l'écran en faisant défiler la liste de haut en bas, <strong>en marquant une courte pause</strong> (environ une demi-seconde) à chaque fois : la lecture se fait sur les images où la liste est immobile.</p>
+  <p class="aide">Filmez l'écran en faisant défiler la liste de haut en bas, à la molette, sans aller trop vite. La page suit le défilement, reconstitue la liste complète et lit chaque ligne une seule fois.</p>
   <label class="depot" id="depotVideo">
     Cliquez ou déposez votre vidéo ici (MP4, WebM)
     <input type="file" id="fichierVideo" accept="video/*" hidden>
@@ -230,9 +230,15 @@
       const suivi = (p) => {
         if (p.etape === "moteur") {
           etat("Préparation du moteur de lecture…");
-        } else if (p.etape === "video") {
-          etat(`Lecture de la vidéo : ${Math.round(p.temps)} s / ${Math.round(p.duree)} s (${p.lues} image(s) lue(s))…`);
-          $("progression").value = p.temps / p.duree;
+        } else if (p.etape === "defilement") {
+          etat(`Vidéo — analyse du défilement : ${Math.round(p.temps)} s / ${Math.round(p.duree)} s…`);
+          $("progression").value = (p.temps / p.duree) * 0.5;
+        } else if (p.etape === "assemblage") {
+          etat("Vidéo — reconstitution de la liste…");
+          $("progression").value = 0.5 + (p.index / p.total) * 0.2;
+        } else if (p.etape === "lecture") {
+          etat(`Vidéo — lecture des noms (${p.index + 1} / ${p.total})…`);
+          $("progression").value = 0.7 + (p.index / p.total) * 0.3;
         } else {
           etat(`Lecture de la capture ${p.index + 1} / ${p.total}…`);
           $("progression").value = p.index / p.total;

@@ -33,13 +33,41 @@
         .replace(ELLIPSE, "")
         .replace(/[^A-Z0-9]/gi, "")
         .toUpperCase()
-        .replace(/[0-9]/g, (c) => CHIFFRE_VERS_LETTRE[c] || c);
-      if (lettres.length < 9 || !/^[A-Z]+$/.test(lettres)) continue;
+        // Un nom commence par M ou F : ce qui precede la premiere lettre est parasite.
+        .replace(/^[^A-Z]+/, "")
+        .replace(/[0-9]/g, (c) => CHIFFRE_VERS_LETTRE[c] || c)
+        // Le nom s'arrete au premier signe qui n'est pas une lettre (ex. "GEN.3" colle).
+        .match(/^[A-Z]*/)[0];
+      if (lettres.length < 9) continue;
       if (!meilleur || lettres.length > meilleur.lettres.length) meilleur = { lettres, coupe };
     }
     if (!meilleur) return null;
 
-    const { lettres } = meilleur;
+    let { lettres } = meilleur;
+    // L'icone de la monture, juste avant le nom, est parfois lue comme 1 ou 2 lettres
+    // collees au nom ("XMAMAMINEBPOEB") ; des signes peuvent aussi suivre le nom.
+    // On garde le premier nom de 13 lettres valide trouve dans le mot.
+    if (!Noms.nomValide(lettres)) {
+      for (let k = 0; k <= Math.min(4, lettres.length - 13); k++) {
+        if (Noms.nomValide(lettres.slice(k, k + 13))) {
+          lettres = lettres.slice(k, k + 13);
+          break;
+        }
+      }
+    }
+    if (!Noms.nomValide(lettres) && !"MF".includes(lettres[0])) {
+      // Nom coupe ou mal lu precede de lettres parasites : on saute jusqu'au M/F
+      // qui donne les codes couleur les plus credibles.
+      let mieux = null;
+      for (let k = 1; k <= Math.min(4, lettres.length - 9); k++) {
+        const c = lettres.slice(k);
+        if ("MF".includes(c[0]) && pairesValides(c) >= 3 && (!mieux || pairesValides(c) > pairesValides(mieux))) mieux = c;
+      }
+      if (mieux) lettres = mieux;
+    }
+    // Monture capturee : "SAUVSAUV" est parfois lu "SAUVSAUYV" ou "SAUVSAULV..." ; les
+    // deux parents d'une monture capturee sont toujours SAUV, on retablit donc le nom.
+    if (lettres.length > 13 && lettres.slice(5, 12) === "SAUVSAU") lettres = lettres.slice(0, 5) + "SAUVSAUV";
     // Une vraie ligne de monture : commence par M/F et ses codes couleur sont reconnus.
     if (!"MF".includes(lettres[0]) || pairesValides(lettres) < 3) return null;
 
@@ -51,26 +79,31 @@
   }
 
   // Lignes d'une capture -> liste de { nom, signature } dans l'ordre.
+  // Accepte des textes, ou des objets { texte, y } (y = position verticale dans l'image).
   function analyserCapture(lignesTexte) {
-    return lignesTexte.map(analyserLigne).filter(Boolean);
+    const res = [];
+    for (const l of lignesTexte) {
+      const r = analyserLigne(typeof l === "string" ? l : l.texte);
+      if (!r) continue;
+      if (typeof l !== "string") r.y = l.y;
+      res.push(r);
+    }
+    return res;
   }
 
   // Fusionne les captures : a la jonction, la plus longue suite de lignes identiques
   // (fin de la capture precedente = debut de la suivante) ne compte qu'une fois.
-  // tolerance : pour la video, une ligne mal lue sur 4 dans un long chevauchement
-  // n'empeche pas de le reconnaitre (les images d'une video se recouvrent beaucoup).
-  function fusionner(captures, tolerance) {
+  function fusionner(captures) {
     const resultat = [];
     for (const capture of captures) {
       let chevauchement = 0;
       const max = Math.min(resultat.length, capture.length);
       for (let k = max; k > 0; k--) {
-        const permis = tolerance ? Math.floor((k - 1) / 3) : 0;
-        let ecarts = 0;
-        for (let i = 0; i < k && ecarts <= permis; i++) {
-          if (resultat[resultat.length - k + i].signature !== capture[i].signature) ecarts++;
+        let egal = true;
+        for (let i = 0; i < k && egal; i++) {
+          egal = resultat[resultat.length - k + i].signature === capture[i].signature;
         }
-        if (ecarts <= permis) {
+        if (egal) {
           chevauchement = k;
           break;
         }
@@ -181,6 +214,7 @@
       p[i + 3] = 255;
     }
     ctx.putImageData(donnees, 0, 0);
+    canvas.echelle = echelle;
     return canvas;
   }
 
@@ -224,10 +258,10 @@
     const marge = 2;
     return lignes
       .filter((l) => !l.mots.some((m) => m.y0 <= marge || m.y1 >= hauteur - marge))
-      .map((l) => l.mots.sort((a, b) => a.x - b.x).map((m) => m.texte).join(" "));
+      .map((l) => ({ y: l.y, texte: l.mots.sort((a, b) => a.x - b.x).map((m) => m.texte).join(" ") }));
   }
 
-  // OCR d'une image (ou d'une image de video) -> lignes de monture de cette image.
+  // OCR d'une image (ou d'un canvas) -> lignes de monture, y en pixels de la zone lue.
   async function lireSource(w, source, zone) {
     const canvas = preparer(source, zone);
     const { data } = await w.recognize(canvas, {}, { blocks: true });
@@ -235,7 +269,9 @@
     for (const bloc of data.blocks || [])
       for (const para of bloc.paragraphs || [])
         for (const ligne of para.lines || []) mots.push(...(ligne.words || []));
-    return analyserCapture(lignesDepuisMots(mots, canvas.height));
+    const lignes = analyserCapture(lignesDepuisMots(mots, canvas.height));
+    for (const l of lignes) l.y /= canvas.echelle;
+    return lignes;
   }
 
   // fichiers : File[] dans l'ordre de defilement. Renvoie les lignes de monture fusionnees.
@@ -272,20 +308,81 @@
   }
 
   // Miniature en niveaux de gris de la zone, pour mesurer le mouvement entre deux instants.
-  function miniature(video, zone, ctx) {
+  // Image de la zone en niveaux de gris (pour mesurer le defilement).
+  function grisZone(video, zone, ctx) {
     const { sx, sy, sl, sh } = rectangle(video, zone);
-    ctx.drawImage(video, sx, sy, sl, sh, 0, 0, ctx.canvas.width, ctx.canvas.height);
-    const p = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
-    const g = new Uint8Array(p.length / 4);
+    if (ctx.canvas.width !== sl || ctx.canvas.height !== sh) {
+      ctx.canvas.width = sl;
+      ctx.canvas.height = sh;
+    }
+    ctx.drawImage(video, sx, sy, sl, sh, 0, 0, sl, sh);
+    const p = ctx.getImageData(0, 0, sl, sh).data;
+    const g = new Float32Array(sl * sh);
     for (let i = 0, j = 0; i < p.length; i += 4, j++) g[j] = (p[i] + p[i + 1] + p[i + 2]) / 3;
-    return g;
+    return { g, l: sl, h: sh };
   }
 
-  function ecart(a, b) {
-    if (!a || !b) return Infinity;
-    let s = 0;
-    for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]);
-    return s / a.length;
+  // Colonnes comparees : la partie gauche de la zone (les noms), sans la barre de
+  // defilement a droite.
+  const colonnes = (l) => [Math.floor(l * 0.05), Math.ceil(l * 0.8)];
+
+  // Resume rapide d'une image : chaque ligne de pixels reduite a 32 moyennes de colonnes.
+  const BANDES = 32;
+  function resumer(im) {
+    const [x0, x1] = colonnes(im.l);
+    const larg = (x1 - x0) / BANDES;
+    const r = new Float32Array(im.h * BANDES);
+    for (let y = 0; y < im.h; y++)
+      for (let b = 0; b < BANDES; b++) {
+        const a = x0 + Math.floor(b * larg), z = x0 + Math.floor((b + 1) * larg);
+        let s = 0;
+        for (let x = a; x < z; x++) s += im.g[y * im.l + x];
+        r[y * BANDES + b] = s / Math.max(1, z - a);
+      }
+    return { g: r, l: BANDES, h: im.h, x0: 0, x1: BANDES };
+  }
+
+  // Ecart moyen entre A decale de s et B : la ligne y de B comparee a la ligne y + s de A.
+  // Renvoie null si les deux images se recouvrent trop peu pour ce decalage.
+  function ecartDecale(A, B, s) {
+    const { l, h } = A;
+    const x0 = A.x0 ?? colonnes(l)[0], x1 = A.x1 ?? colonnes(l)[1];
+    const y0 = Math.max(0, -s), y1 = Math.min(h, h - s);
+    if (y1 - y0 < h * 0.35) return null;
+    let somme = 0;
+    for (let y = y0; y < y1; y++) {
+      const ra = (y + s) * l, rb = y * l;
+      for (let x = x0; x < x1; x++) somme += Math.abs(A.g[ra + x] - B.g[rb + x]);
+    }
+    return somme / ((y1 - y0) * (x1 - x0));
+  }
+
+  // Defilement (en pixels) entre deux images successives de la video.
+  // Les lignes de la liste se ressemblent : un decalage d'une ligne entiere peut sembler
+  // presque aussi bon que le vrai. On cherche donc vite sur les resumes, puis on departage
+  // les meilleurs candidats a pleine resolution.
+  function mesurerDefilement(prec, cour) {
+    const immobile = ecartDecale(prec.resume, cour.resume, 0);
+    if (immobile !== null && immobile < 12) return 0;
+    const h = cour.im.h, max = Math.floor(h * 0.6);
+    const essais = [];
+    for (let s = -max; s <= max; s++) {
+      const d = ecartDecale(prec.resume, cour.resume, s);
+      if (d !== null) essais.push([d, s]);
+    }
+    essais.sort((a, b) => a[0] - b[0]);
+    const candidats = [];
+    for (const [, s] of essais) {
+      if (candidats.every((c) => Math.abs(c - s) > 2)) candidats.push(s);
+      if (candidats.length === 5) break;
+    }
+    let meilleur = null;
+    for (const c of candidats)
+      for (let s = c - 1; s <= c + 1; s++) {
+        const d = ecartDecale(prec.im, cour.im, s);
+        if (d !== null && (!meilleur || d < meilleur[0])) meilleur = [d, s];
+      }
+    return meilleur ? meilleur[1] : 0;
   }
 
   // Premiere image de la video, pour choisir la zone. Renvoie une URL d'image.
@@ -301,39 +398,108 @@
     return c.toDataURL("image/png");
   }
 
-  // Video de la liste qu'on fait defiler. On regarde la video tous les `pas` secondes ;
-  // on lit les instants ou la liste est immobile (image nette) et qui montrent du nouveau.
+  // Video de la liste qu'on fait defiler.
+  // 1. Recalage : on mesure le defilement entre images successives (tous les `pas` s),
+  //    ce qui place chaque image dans la liste complete.
+  // 2. Assemblage : on reconstruit la liste complete comme une longue capture, en prenant
+  //    pour chaque hauteur l'image la plus immobile (la plus nette) et la plus centree.
+  // 3. Lecture : la liste reconstruite est lue par bandes qui se recouvrent.
+  // Chaque ligne de la liste n'existe donc qu'une fois et n'est lue qu'une fois.
   async function lireVideo(fichier, zone, progression, pas = 0.25) {
-    const w = await demarrerMoteur((m) => progression && progression({ etape: "moteur", ...m }));
+    const signaler = (e) => progression && progression(e);
+    const w = await demarrerMoteur((m) => signaler({ etape: "moteur", ...m }));
     const video = await chargerVideo(fichier);
     const duree = video.duration;
     if (!isFinite(duree) || duree <= 0) throw new Error("Duree de la video inconnue.");
+    const { sx, sy, sl, sh } = rectangle(video, zone);
 
-    const ctx = Object.assign(document.createElement("canvas"), { width: 64, height: 96 }).getContext("2d", { willReadFrequently: true });
-    const IMMOBILE = 1.5, NOUVEAU = 1.0, ATTENTE_MAX = 1.0;
-    const captures = [];
-    let precedente = null, derniereLue = null, tDerniereLue = -Infinity, lues = 0;
-
+    // 1. Recalage
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const temps = [], positions = [], mouvements = [];
+    let prec = null, position = 0;
     for (let t = 0; t <= duree + 1e-6; t += pas) {
       const instant = Math.min(t, Math.max(0, duree - 0.05));
       await allerA(video, instant);
-      const mini = miniature(video, zone, ctx);
-      const immobile = ecart(mini, precedente) < IMMOBILE;
-      const nouveau = ecart(mini, derniereLue) > NOUVEAU;
-      const fin = t + pas > duree;
-      precedente = mini;
-      progression && progression({ etape: "video", temps: instant, duree, lues });
-      if (nouveau && (immobile || fin || instant - tDerniereLue >= ATTENTE_MAX)) {
-        captures.push(await lireSource(w, video, zone));
-        derniereLue = mini;
-        tDerniereLue = instant;
-        lues++;
+      const im = grisZone(video, zone, ctx);
+      const cour = { im, resume: resumer(im) };
+      const s = prec ? mesurerDefilement(prec, cour) : 0;
+      position += s;
+      temps.push(instant);
+      positions.push(position);
+      mouvements.push(Math.abs(s));
+      prec = cour;
+      signaler({ etape: "defilement", temps: instant, duree });
+    }
+    const n = temps.length;
+    const min = Math.min(...positions);
+    for (let i = 0; i < n; i++) positions[i] -= min;
+    const total = Math.max(...positions) + sh;
+
+    // 2. Assemblage : pour chaque bloc de 4 px de la liste, l'image a utiliser.
+    const flou = (i) => mouvements[i] + (i + 1 < n ? mouvements[i + 1] : 0);
+    const BLOC = 4;
+    const morceaux = Array.from({ length: n }, () => []);
+    for (let Y = 0; Y < total; Y += BLOC) {
+      const h = Math.min(BLOC, total - Y);
+      let choix = -1, score = Infinity;
+      for (let i = 0; i < n; i++) {
+        if (positions[i] > Y || Y + h > positions[i] + sh) continue;
+        const sc = flou(i) * 10000 + Math.abs(Y + h / 2 - (positions[i] + sh / 2));
+        if (sc < score) {
+          score = sc;
+          choix = i;
+        }
       }
+      if (choix < 0) continue;
+      const m = morceaux[choix], dernier = m[m.length - 1];
+      if (dernier && dernier[1] === Y) dernier[1] = Y + h;
+      else m.push([Y, Y + h]);
+    }
+
+    const BANDE = 1500, MARGE = 200;
+    const bandes = [];
+    for (let debut = 0; debut < total; debut += BANDE) {
+      const a = Math.max(0, debut - MARGE), b = Math.min(total, debut + BANDE + MARGE);
+      const c = document.createElement("canvas");
+      c.width = sl;
+      c.height = b - a;
+      const cx = c.getContext("2d");
+      cx.fillStyle = "#000";
+      cx.fillRect(0, 0, c.width, c.height);
+      bandes.push({ a, b, canvas: c, ctx: cx });
+    }
+    const utiles = morceaux.map((m, i) => (m.length ? i : -1)).filter((i) => i >= 0);
+    for (const [k, i] of utiles.entries()) {
+      await allerA(video, temps[i]);
+      signaler({ etape: "assemblage", index: k, total: utiles.length });
+      for (const [Y0, Y1] of morceaux[i])
+        for (const bd of bandes) {
+          const a = Math.max(Y0, bd.a), b = Math.min(Y1, bd.b);
+          if (a >= b) continue;
+          bd.ctx.drawImage(video, sx, sy + (a - positions[i]), sl, b - a, 0, a - bd.a, sl, b - a);
+        }
     }
     URL.revokeObjectURL(video.src);
-    return fusionner(captures, true);
-  }
 
+    // 3. Lecture des bandes ; une ligne vue dans deux bandes (recouvrement) ne compte qu'une fois.
+    const lignes = [];
+    for (const [k, bd] of bandes.entries()) {
+      signaler({ etape: "lecture", index: k, total: bandes.length });
+      for (const l of await lireSource(w, bd.canvas, null)) lignes.push({ ...l, y: bd.a + l.y });
+    }
+    lignes.sort((p, q) => p.y - q.y);
+    const ecarts = [];
+    for (let i = 1; i < lignes.length; i++) ecarts.push(lignes[i].y - lignes[i - 1].y);
+    const pasLigne = ecarts.filter((e) => e > 5).sort((p, q) => p - q)[Math.floor(ecarts.length / 2)] || 40;
+    const resultat = [];
+    for (const l of lignes) {
+      const d = resultat[resultat.length - 1];
+      if (d && l.y - d.y < pasLigne / 2) {
+        if (Noms.normaliser(d.nom) === null && Noms.normaliser(l.nom) !== null) resultat[resultat.length - 1] = l;
+      } else resultat.push(l);
+    }
+    return resultat;
+  }
   const api = { analyserLigne, analyserCapture, fusionner, lireCaptures, lireVideo, apercuVideo };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else racine.Lecture = api;
