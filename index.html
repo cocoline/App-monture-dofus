@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Hors ligne et sans service extérieur : le navigateur interdit à la page toute connexion
+     réseau (connect-src 'none'). Seuls les fichiers locaux et les données en mémoire sont permis. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: blob: 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'self' file: blob: data:; media-src blob:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <title>Extracteur de montures Dofus</title>
 <style>
   :root { color-scheme: light dark; --accent: #c77d1a; }

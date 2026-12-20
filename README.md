@@ -8,6 +8,8 @@ Page web qui lit les captures de l'étable et donne les noms des montures en JSO
 
 **Il suffit d'un navigateur.** Pas d'installation, pas de serveur, pas de connexion internet :
 la lecture des captures (OCR) se fait dans la page, et les images ne sont envoyées nulle part.
+La page ne communique avec aucun service (ni Claude, ni autre) : sa politique de sécurité
+(`Content-Security-Policy`, `connect-src 'none'`) interdit au navigateur toute connexion réseau.
 
 ## Utilisation
 
