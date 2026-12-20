@@ -186,9 +186,9 @@
     };
   }
 
-  function preparer(img, zone) {
+  function preparer(img, zone, echelleImposee) {
     const { sx, sy, sl, sh } = rectangle(img, zone);
-    const echelle = Math.min(4, Math.max(1, 2400 / sl));
+    const echelle = echelleImposee || Math.min(4, Math.max(1, 2400 / sl));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(sl * echelle);
     canvas.height = Math.round(sh * echelle);
@@ -207,15 +207,49 @@
     }
     const fondSombre = somme / gris.length < 128;
     const seuil = otsu(gris);
+    const L = canvas.width, Hc = canvas.height;
+    const noir = new Uint8Array(L * Hc);
+    for (let j = 0; j < noir.length; j++) noir[j] = (fondSombre ? gris[j] > seuil : gris[j] < seuil) ? 1 : 0;
+    effacerTraits(noir, L, Hc, echelle);
     for (let i = 0, j = 0; i < p.length; i += 4, j++) {
-      const texte = fondSombre ? gris[j] > seuil : gris[j] < seuil;
-      const v = texte ? 0 : 255;
+      const v = noir[j] ? 0 : 255;
       p[i] = p[i + 1] = p[i + 2] = v;
       p[i + 3] = 255;
     }
     ctx.putImageData(donnees, 0, 0);
     canvas.echelle = echelle;
     return canvas;
+  }
+
+  // Efface les longs traits droits (cadre jaune d'une ligne survolee, barre de defilement) :
+  // l'OCR prend sinon le contenu d'un cadre pour une figure et ne le lit pas. Aucune lettre
+  // n'a de trait aussi long (une lettre fait ~15 px de haut dans le jeu).
+  function effacerTraits(noir, L, H, echelle) {
+    const maxH = Math.max(40, L * 0.25), maxV = 30 * echelle;
+    const aEffacer = [];
+    for (let y = 0; y < H; y++) {
+      let debut = -1;
+      for (let x = 0; x <= L; x++) {
+        const v = x < L && noir[y * L + x];
+        if (v && debut < 0) debut = x;
+        if (!v && debut >= 0) {
+          if (x - debut > maxH) aEffacer.push([y * L + debut, y * L + x, 1]);
+          debut = -1;
+        }
+      }
+    }
+    for (let x = 0; x < L; x++) {
+      let debut = -1;
+      for (let y = 0; y <= H; y++) {
+        const v = y < H && noir[y * L + x];
+        if (v && debut < 0) debut = y;
+        if (!v && debut >= 0) {
+          if (y - debut > maxV) aEffacer.push([debut * L + x, y * L + x, L]);
+          debut = -1;
+        }
+      }
+    }
+    for (const [a, b, pas] of aEffacer) for (let k = a; k < b; k += pas) noir[k] = 0;
   }
 
   function otsu(gris) {
@@ -261,9 +295,8 @@
       .map((l) => ({ y: l.y, texte: l.mots.sort((a, b) => a.x - b.x).map((m) => m.texte).join(" ") }));
   }
 
-  // OCR d'une image (ou d'un canvas) -> lignes de monture, y en pixels de la zone lue.
-  async function lireSource(w, source, zone) {
-    const canvas = preparer(source, zone);
+  async function ocr(w, source, zone, echelle) {
+    const canvas = preparer(source, zone, echelle);
     const { data } = await w.recognize(canvas, {}, { blocks: true });
     const mots = [];
     for (const bloc of data.blocks || [])
@@ -271,6 +304,76 @@
         for (const ligne of para.lines || []) mots.push(...(ligne.words || []));
     const lignes = analyserCapture(lignesDepuisMots(mots, canvas.height));
     for (const l of lignes) l.y /= canvas.echelle;
+    return lignes;
+  }
+
+  const valide = (nom) => Noms.normaliser(nom) !== null;
+
+  function mediane(v) {
+    if (!v.length) return 0;
+    const t = [...v].sort((a, b) => a - b);
+    return t[Math.floor(t.length / 2)];
+  }
+
+  // OCR d'une image (ou d'un canvas) -> lignes de monture, y en pixels de la zone lue.
+  // Une ligne dont le nom lu ne respecte pas le format (une lettre mal lue, ex. T lu I) est
+  // relue seule, a plusieurs agrandissements : on garde la premiere relecture au bon format.
+  // Rien n'est devine : si aucune relecture n'est valide, la lecture d'origine est gardee
+  // (elle ira dans "illisibles").
+  async function lireSource(w, source, zone) {
+    const lignes = await ocr(w, source, zone);
+    const { sx, sy, sl, sh } = rectangle(source, zone);
+    const ecarts = [];
+    for (let i = 1; i < lignes.length; i++) ecarts.push(lignes[i].y - lignes[i - 1].y);
+    const pasLigne = mediane(ecarts.filter((e) => e > 10)) || 50;
+    const m = Math.round(pasLigne * 0.6);
+
+    const decouper = (haut, bas) => {
+      haut = Math.max(0, Math.round(haut));
+      bas = Math.min(sh, Math.round(bas));
+      const c = document.createElement("canvas");
+      c.width = sl;
+      c.height = Math.max(1, bas - haut);
+      c.getContext("2d").drawImage(source, sx, sy + haut, sl, c.height, 0, 0, sl, c.height);
+      return { c, haut };
+    };
+
+    // Ligne lue mais nom non conforme : on la relit seule, a d'autres echelles.
+    for (const l of lignes) {
+      if (valide(l.nom)) continue;
+      const { c, haut } = decouper(l.y - m, l.y + m);
+      for (const echelle of [undefined, 3, 5, 2.5, 6]) {
+        const relu = (await ocr(w, c, null, echelle)).find((r) => Math.abs(r.y + haut - l.y) < m * 0.6 && valide(r.nom));
+        if (relu) {
+          l.nom = relu.nom;
+          l.signature = relu.signature;
+          break;
+        }
+      }
+    }
+
+    // Trou entre deux lignes (une ligne entiere non detectee) : on relit l'intervalle seul.
+    if (lignes.length >= 3) {
+      const ajouts = [];
+      for (let i = 1; i < lignes.length; i++) {
+        const a = lignes[i - 1].y, b = lignes[i].y;
+        if (b - a < pasLigne * 1.6) continue;
+        const { c, haut } = decouper(a + pasLigne * 0.5, b - pasLigne * 0.5);
+        for (const echelle of [undefined, 3, 5, 2.5, 6]) {
+          const trouves = (await ocr(w, c, null, echelle))
+            .map((r) => ({ ...r, y: r.y + haut }))
+            .filter((r) => r.y - a > pasLigne * 0.6 && b - r.y > pasLigne * 0.6 && valide(r.nom));
+          if (trouves.length) {
+            ajouts.push(...trouves);
+            break;
+          }
+        }
+      }
+      if (ajouts.length) {
+        lignes.push(...ajouts);
+        lignes.sort((x, y) => x.y - y.y);
+      }
+    }
     return lignes;
   }
 
@@ -385,6 +488,22 @@
     return meilleur ? meilleur[1] : 0;
   }
 
+  // Revient a l'image de la video lue au premier passage. A un instant ou la liste defile,
+  // le navigateur peut afficher l'image voisine (deja defilee) : on verifie donc que l'image
+  // affichee est bien la meme, sinon on cherche parmi les images voisines celle qui l'est.
+  async function retrouverImage(video, zone, ctx, t, resume) {
+    const IMAGE = 1 / 30;
+    let meilleur = null;
+    for (const dt of [0, IMAGE, -IMAGE, 2 * IMAGE, -2 * IMAGE, 3 * IMAGE, -3 * IMAGE, 5 * IMAGE, -5 * IMAGE]) {
+      const instant = Math.min(Math.max(0, t + dt), Math.max(0, video.duration - 0.05));
+      await allerA(video, instant);
+      const d = ecartDecale(resume, resumer(grisZone(video, zone, ctx)), 0);
+      if (d !== null && d < 6) return;
+      if (d !== null && (!meilleur || d < meilleur[0])) meilleur = [d, instant];
+    }
+    if (meilleur) await allerA(video, meilleur[1]);
+  }
+
   // Premiere image de la video, pour choisir la zone. Renvoie une URL d'image.
   async function apercuVideo(fichier) {
     const video = await chargerVideo(fichier);
@@ -415,7 +534,7 @@
 
     // 1. Recalage
     const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-    const temps = [], positions = [], mouvements = [];
+    const temps = [], positions = [], mouvements = [], resumes = [];
     let prec = null, position = 0;
     for (let t = 0; t <= duree + 1e-6; t += pas) {
       const instant = Math.min(t, Math.max(0, duree - 0.05));
@@ -428,6 +547,7 @@
       positions.push(position);
       mouvements.push(Math.abs(s));
       prec = cour;
+      resumes.push(cour.resume);
       signaler({ etape: "defilement", temps: instant, duree });
     }
     const n = temps.length;
@@ -437,6 +557,26 @@
 
     // 2. Assemblage : pour chaque bloc de 4 px de la liste, l'image a utiliser.
     const flou = (i) => mouvements[i] + (i + 1 < n ? mouvements[i + 1] : 0);
+    // Une image prise pendant que la liste bouge peut etre prise au milieu de l'animation
+    // du defilement (lignes floues, ou image a moitie mise a jour). Elle est nette si elle
+    // est identique a l'image 0,1 s avant ou apres. On ne verifie que les images ou la liste
+    // a bouge : les autres sont identiques a leurs voisines.
+    const nette = new Array(n).fill(true);
+    for (let i = 0; i < n; i++) {
+      if (!flou(i)) continue;
+      nette[i] = false;
+      for (const dt of [0.1, -0.1]) {
+        const t = temps[i] + dt;
+        if (t < 0 || t > duree - 0.05) continue;
+        await allerA(video, t);
+        const d = ecartDecale(resumes[i], resumer(grisZone(video, zone, ctx)), 0);
+        if (d !== null && d < 6) {
+          nette[i] = true;
+          break;
+        }
+      }
+      signaler({ etape: "defilement", temps: temps[i], duree });
+    }
     const BLOC = 4;
     const morceaux = Array.from({ length: n }, () => []);
     for (let Y = 0; Y < total; Y += BLOC) {
@@ -444,7 +584,9 @@
       let choix = -1, score = Infinity;
       for (let i = 0; i < n; i++) {
         if (positions[i] > Y || Y + h > positions[i] + sh) continue;
-        const sc = flou(i) * 10000 + Math.abs(Y + h / 2 - (positions[i] + sh / 2));
+        // Image nette d'abord ; puis la plus centree : le jeu estompe les lignes au bord de
+        // la fenetre de la liste ; enfin la plus immobile.
+        const sc = (nette[i] ? 0 : 1e7) + Math.abs(Y + h / 2 - (positions[i] + sh / 2)) + flou(i) * 0.01;
         if (sc < score) {
           score = sc;
           choix = i;
@@ -470,7 +612,7 @@
     }
     const utiles = morceaux.map((m, i) => (m.length ? i : -1)).filter((i) => i >= 0);
     for (const [k, i] of utiles.entries()) {
-      await allerA(video, temps[i]);
+      await retrouverImage(video, zone, ctx, temps[i], resumes[i]);
       signaler({ etape: "assemblage", index: k, total: utiles.length });
       for (const [Y0, Y1] of morceaux[i])
         for (const bd of bandes) {
@@ -490,14 +632,17 @@
     lignes.sort((p, q) => p.y - q.y);
     const ecarts = [];
     for (let i = 1; i < lignes.length; i++) ecarts.push(lignes[i].y - lignes[i - 1].y);
-    const pasLigne = ecarts.filter((e) => e > 5).sort((p, q) => p - q)[Math.floor(ecarts.length / 2)] || 40;
+    const pasLigne = mediane(ecarts.filter((e) => e > 10)) || 40;
     const resultat = [];
     for (const l of lignes) {
       const d = resultat[resultat.length - 1];
-      if (d && l.y - d.y < pasLigne / 2) {
+      // Meme ligne lue dans deux bandes qui se recouvrent : meme hauteur, a quelques pixels pres.
+      if (d && l.y - d.y < pasLigne * 0.3) {
         if (Noms.normaliser(d.nom) === null && Noms.normaliser(l.nom) !== null) resultat[resultat.length - 1] = l;
       } else resultat.push(l);
     }
+    // Diagnostic (non affiche) : instants lus et position de chaque image dans la liste.
+    resultat.diagnostic = { temps, positions, hauteur: total };
     return resultat;
   }
   const api = { analyserLigne, analyserCapture, fusionner, lireCaptures, lireVideo, apercuVideo };
