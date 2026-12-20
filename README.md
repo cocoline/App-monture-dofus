@@ -1,48 +1,50 @@
 # Extracteur de montures Dofus
 
-Application web : on envoie les captures de l'étable dans un formulaire, et elle renvoie
-uniquement du JSON :
+Page web qui lit les captures de l'étable et donne les noms des montures en JSON :
 
 ```json
 {"mounts": ["FORPOORORPOPO", "MININSAUVSAUV"], "illisibles": []}
 ```
 
-## Fonctionnement
+**Il suffit d'un navigateur.** Pas d'installation, pas de serveur, pas de connexion internet :
+la lecture des captures (OCR) se fait dans la page, et les images ne sont envoyées nulle part.
 
-1. **Lecture (Claude, vision)** : les captures sont envoyées à Claude dans l'ordre. Le modèle
-   recopie chaque ligne telle qu'elle est affichée (en gardant le « … » des noms coupés) et
-   dédoublonne les lignes répétées à la jonction de deux captures. La réponse est contrainte
-   par un schéma JSON.
-2. **Règles (code, `montures/noms.py`)** : majuscules, retrait des accents, espaces et tirets ;
-   un nom coupé reçoit la couleur de la monture comme 2e parent (`FORPOORORPO…` → `FORPOORORORPO`) ;
-   chaque nom est vérifié (sexe M/F, codes couleur connus, `SAUVSAUV` pour une capture).
-   Tout nom hors format va dans `illisibles`.
+## Utilisation
 
-## Lancer
+1. Téléchargez le dossier (bouton « Code » → « Download ZIP » sur GitHub), décompressez-le.
+2. Ouvrez `index.html` dans le navigateur (double-clic).
+3. Ajoutez les captures de l'étable **dans l'ordre de défilement**.
+4. Conseillé : tracez à la souris un rectangle autour de la colonne des noms sur la première
+   capture (la même zone sert pour toutes).
+5. « Lire les captures », vérifiez/corrigez les lignes lues, puis copiez ou téléchargez le JSON.
+
+## Règles appliquées
+
+- Une ligne = une monture ; deux lignes au même nom sont gardées toutes les deux.
+- À la jonction de deux captures, la suite de lignes identiques (même nom, même génération,
+  même niveau) n'est comptée qu'une fois.
+- Seul le nom est gardé (génération, niveau, jauges ignorés).
+- Nom coupé (« … », ou moins de 13 lettres) : le 2e parent devient la couleur de la monture
+  (`FORPOORORPO…` → `FORPOORORORPO`). Monture capturée coupée : `MININSAUVS…` → `MININSAUVSAUV`.
+- Majuscules, sans accent, espace ni tiret ; chaque nom est vérifié (M/F, codes couleur,
+  `SAUVSAUV`). Un nom hors format va dans `illisibles`.
+
+## Contenu
+
+- `index.html` : la page.
+- `js/noms.js` : règles de format et de validation des noms.
+- `js/lecture.js` : OCR, repérage des lignes de monture, fusion des captures.
+- `vendor/` : [Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0 et son modèle anglais,
+  intégrés pour fonctionner hors ligne (licence Apache-2.0).
+
+## Développement (facultatif, nécessite Node)
 
 ```bash
-pip install -r requirements.txt
+node --test tests/*.test.js
 ```
 
-```bash
-export ANTHROPIC_API_KEY=...   # ou : ant auth login
-```
+Régénérer `vendor/` :
 
 ```bash
-uvicorn app:app --reload
-```
-
-Ouvrir http://localhost:8000, ajouter les captures (triées par nom de fichier, réordonnables),
-puis « Extraire les noms ».
-
-API directe :
-
-```bash
-curl -F captures=@capture1.png -F captures=@capture2.png http://localhost:8000/extract
-```
-
-## Tests
-
-```bash
-python -m pytest -q
+npm i --no-save tesseract.js@7.0.0 @tesseract.js-data/eng && node outils/construire-vendor.mjs
 ```
