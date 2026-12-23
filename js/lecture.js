@@ -384,7 +384,10 @@
     for (const [i, f] of fichiers.entries()) {
       progression && progression({ etape: "capture", index: i, total: fichiers.length });
       const img = await chargerImage(f);
-      captures.push(await lireSource(w, img, zone));
+      const lignes = await lireSource(w, img, zone);
+      // Position de la ligne, pour retrouver un nom illisible : capture et hauteur (px).
+      for (const l of lignes) l.position = { capture: i + 1, fichier: f.name, y: Math.round(rectangle(img, zone).sy + l.y) };
+      captures.push(lignes);
       URL.revokeObjectURL(img.src);
     }
     return fusionner(captures);
@@ -579,6 +582,7 @@
     }
     const BLOC = 4;
     const morceaux = Array.from({ length: n }, () => []);
+    const imageDuBloc = [];
     for (let Y = 0; Y < total; Y += BLOC) {
       const h = Math.min(BLOC, total - Y);
       let choix = -1, score = Infinity;
@@ -593,6 +597,7 @@
         }
       }
       if (choix < 0) continue;
+      imageDuBloc[Y / BLOC] = choix;
       const m = morceaux[choix], dernier = m[m.length - 1];
       if (dernier && dernier[1] === Y) dernier[1] = Y + h;
       else m.push([Y, Y + h]);
@@ -610,9 +615,11 @@
       cx.fillRect(0, 0, c.width, c.height);
       bandes.push({ a, b, canvas: c, ctx: cx });
     }
+    const vraiTemps = temps.slice();
     const utiles = morceaux.map((m, i) => (m.length ? i : -1)).filter((i) => i >= 0);
     for (const [k, i] of utiles.entries()) {
       await retrouverImage(video, zone, ctx, temps[i], resumes[i]);
+      vraiTemps[i] = video.currentTime;
       signaler({ etape: "assemblage", index: k, total: utiles.length });
       for (const [Y0, Y1] of morceaux[i])
         for (const bd of bandes) {
@@ -640,6 +647,12 @@
       if (d && l.y - d.y < pasLigne * 0.3) {
         if (Noms.normaliser(d.nom) === null && Noms.normaliser(l.nom) !== null) resultat[resultat.length - 1] = l;
       } else resultat.push(l);
+    }
+    // Position de chaque ligne dans la video, pour retrouver un nom illisible :
+    // instant de l'image utilisee et hauteur de la ligne dans cette image (px).
+    for (const l of resultat) {
+      const i = imageDuBloc[Math.min(imageDuBloc.length - 1, Math.max(0, Math.floor(l.y / BLOC)))];
+      if (i !== undefined) l.position = { temps: vraiTemps[i], y: Math.round(sy + l.y - positions[i]) };
     }
     // Diagnostic (non affiche) : instants lus et position de chaque image dans la liste.
     resultat.diagnostic = { temps, positions, hauteur: total };

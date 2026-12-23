@@ -93,6 +93,12 @@
     <span id="compte"></span>
   </div>
   <pre id="json"></pre>
+
+  <h2>5. Signaler un problème de lecture</h2>
+  <p class="aide">Télécharge un fichier .zip qui contient <span id="texteSource">la vidéo</span> et un fichier texte avec chaque nom illisible et sa position (numéro de ligne, et instant ou capture). Rien n'est envoyé : c'est vous qui choisissez à qui transmettre ce fichier.</p>
+  <div class="actions">
+    <button type="button" id="zip">Télécharger le .zip (<span id="texteZip">vidéo</span> + illisibles)</button>
+  </div>
 </div>
 
 <script src="vendor/tesseract.min.js"></script>
@@ -100,12 +106,14 @@
 <script src="vendor/eng-traineddata.js"></script>
 <script src="js/noms.js"></script>
 <script src="js/lecture.js"></script>
+<script src="js/zip.js"></script>
 <script>
   "use strict";
   const $ = (id) => document.getElementById(id);
   const captures = [];
   let video = null;
   let zone = null;
+  let derniereLecture = null; // { mode, fichiers, zone, lignes } de la derniere lecture
   const mode = () => document.querySelector('input[name="mode"]:checked').value;
 
   // ---------- choix captures / video
@@ -250,6 +258,10 @@
       const lignes = mode() === "video"
         ? await Lecture.lireVideo(video, zone, suivi)
         : await Lecture.lireCaptures(captures, zone, suivi);
+      derniereLecture = { mode: mode(), fichiers: mode() === "video" ? [video] : captures.slice(), zone, lignes, date: new Date() };
+      const v = derniereLecture.mode === "video";
+      $("texteSource").textContent = v ? "la vidéo" : "les captures";
+      $("texteZip").textContent = v ? "vidéo" : "captures";
       $("lignes").value = lignes.map((l) => l.nom).join("\n");
       $("resultat").hidden = false;
       majJson();
@@ -276,6 +288,75 @@
     a.href = URL.createObjectURL(new Blob([$("json").textContent], { type: "application/json" }));
     a.download = "montures.json";
     a.click();
+  };
+
+  // ---------- .zip : source lue + noms illisibles avec leur position
+  function duree(t) {
+    const s = t.toFixed(2).replace(".", ",");
+    const m = Math.floor(t / 60);
+    return m ? `${m} min ${(t - m * 60).toFixed(2).replace(".", ",")} s (${s} s)` : `${s} s`;
+  }
+  function texteIllisibles(d) {
+    const lues = d.lignes;
+    const lignes = $("lignes").value.split("\n").map((l) => l.trim()).filter(Boolean);
+    const sortie = [
+      "Noms illisibles",
+      `Source : ${d.fichiers.map((f) => f.name).join(", ")}`,
+      `Lecture du ${d.date.toLocaleString("fr-FR")}`,
+      `Zone : ${d.zone ? `x ${Math.round(d.zone.x * 100)} %, y ${Math.round(d.zone.y * 100)} %, largeur ${Math.round(d.zone.l * 100)} %, hauteur ${Math.round(d.zone.h * 100)} %` : "image entière"}`,
+      `Navigateur : ${navigator.userAgent}`,
+      `Lignes : ${lignes.length}`,
+      "",
+    ];
+    const utilisees = new Set();
+    let nb = 0;
+    lignes.forEach((texte, k) => {
+      if (Noms.normaliser(texte) !== null) return;
+      nb++;
+      // Ligne lue correspondante : meme texte, au meme rang ou au plus pres (si des lignes ont ete ajoutees ou retirees a la main).
+      let j = -1;
+      for (let e = 0; e < lues.length && j < 0; e++)
+        for (const c of [k - e, k + e]) if (c >= 0 && c < lues.length && !utilisees.has(c) && lues[c].nom === texte) { j = c; break; }
+      sortie.push(`Ligne ${k + 1} de la liste : ${texte}`);
+      const p = j >= 0 ? lues[j].position : null;
+      if (j >= 0) utilisees.add(j);
+      if (p && p.temps !== undefined) sortie.push(`  Vidéo : à ${duree(p.temps)}, à ${p.y} px du haut de l'image.`);
+      else if (p && p.capture !== undefined) sortie.push(`  Capture ${p.capture} (${p.fichier}), à ${p.y} px du haut de l'image.`);
+      else sortie.push("  Position inconnue (ligne modifiée à la main).");
+      if (k > 0) sortie.push(`  Ligne précédente : ${lignes[k - 1]}`);
+      if (k + 1 < lignes.length) sortie.push(`  Ligne suivante : ${lignes[k + 1]}`);
+      sortie.push("");
+    });
+    if (!nb) sortie.push("Aucun nom illisible.");
+    return sortie.join("\r\n") + "\r\n";
+  }
+  $("zip").onclick = async () => {
+    const d = derniereLecture;
+    if (!d) return;
+    $("zip").disabled = true;
+    etat("Préparation du .zip…");
+    try {
+      const noms = new Set();
+      const fichiers = d.fichiers.map((f, i) => {
+        let nom = f.name || `fichier-${i + 1}`;
+        if (noms.has(nom)) nom = `${i + 1}-${nom}`;
+        noms.add(nom);
+        return { nom, contenu: f };
+      });
+      fichiers.push({ nom: "illisibles.txt", contenu: texteIllisibles(d) });
+      const zip = await Zip.creerZip(fichiers);
+      const base = (d.fichiers[0].name || "lecture").replace(/\.[^.]*$/, "");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(zip);
+      a.download = `illisibles-${base}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      etat(".zip téléchargé.");
+    } catch (e) {
+      etat(`Erreur : ${e.message || e}`, true);
+    } finally {
+      $("zip").disabled = false;
+    }
   };
 </script>
 </body>

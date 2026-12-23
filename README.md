@@ -25,6 +25,10 @@ La page ne communique avec aucun service (ni Claude, ni autre) : sa politique de
 4. Conseillé : tracez à la souris un rectangle autour de la liste des noms sur l'aperçu
    (la même zone sert pour toutes les captures ou toute la vidéo).
 5. « Lire », vérifiez/corrigez les lignes lues, puis copiez ou téléchargez le JSON.
+6. Un nom illisible ou manquant ? « Télécharger le .zip » donne une archive avec la vidéo
+   (ou les captures) et `illisibles.txt` : chaque nom illisible avec son numéro de ligne,
+   l'instant de la vidéo (ou la capture) et sa hauteur en pixels dans l'image, ainsi que les
+   lignes voisines. Rien n'est envoyé : vous choisissez à qui transmettre ce fichier.
 
 ## Règles appliquées
 
@@ -42,6 +46,7 @@ La page ne communique avec aucun service (ni Claude, ni autre) : sa politique de
 - `index.html` : la page.
 - `js/noms.js` : règles de format et de validation des noms.
 - `js/lecture.js` : OCR, lecture des vidéos, repérage des lignes de monture, fusion des captures.
+- `js/zip.js` : création du .zip dans la page (sans compression, sans bibliothèque).
 - `vendor/` : [Tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0 et son modèle anglais,
   intégrés pour fonctionner hors ligne (licence Apache-2.0).
 
