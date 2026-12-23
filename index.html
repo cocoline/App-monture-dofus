@@ -95,7 +95,7 @@
   <pre id="json"></pre>
 
   <h2>5. Signaler un problème de lecture</h2>
-  <p class="aide">Télécharge un fichier .zip qui contient <span id="texteSource">la vidéo</span> et un fichier texte avec chaque nom illisible et sa position (numéro de ligne, et instant ou capture). Rien n'est envoyé : c'est vous qui choisissez à qui transmettre ce fichier.</p>
+  <p class="aide">Télécharge un fichier .zip qui contient <span id="texteSource">la vidéo</span>, un fichier texte avec chaque nom illisible et sa position (numéro de ligne, et instant ou capture), et la liste de toutes les lignes lues avec leur position (pour retrouver un nom manquant). Rien n'est envoyé : c'est vous qui choisissez à qui transmettre ce fichier.</p>
   <div class="actions">
     <button type="button" id="zip">Télécharger le .zip (<span id="texteZip">vidéo</span> + illisibles)</button>
   </div>
@@ -330,6 +330,17 @@
     if (!nb) sortie.push("Aucun nom illisible.");
     return sortie.join("\r\n") + "\r\n";
   }
+  // Toutes les lignes lues, avec leur position : permet de retrouver un nom manquant.
+  function textePosition(p) {
+    if (p && p.temps !== undefined) return `vidéo à ${duree(p.temps)}, ${p.y} px`;
+    if (p && p.capture !== undefined) return `capture ${p.capture} (${p.fichier}), ${p.y} px`;
+    return "position inconnue";
+  }
+  function texteLignes(d) {
+    const sortie = [`Lignes lues (${d.lignes.length}), avant toute correction à la main :`, ""];
+    d.lignes.forEach((l, k) => sortie.push(`${String(k + 1).padStart(4)}  ${l.nom.padEnd(16)}  ${textePosition(l.position)}`));
+    return sortie.join("\r\n") + "\r\n";
+  }
   $("zip").onclick = async () => {
     const d = derniereLecture;
     if (!d) return;
@@ -344,6 +355,8 @@
         return { nom, contenu: f };
       });
       fichiers.push({ nom: "illisibles.txt", contenu: texteIllisibles(d) });
+      fichiers.push({ nom: "lignes.txt", contenu: texteLignes(d) });
+      fichiers.push({ nom: "diagnostic.json", contenu: JSON.stringify({ navigateur: navigator.userAgent, zone: d.zone, lignes: d.lignes.map((l) => ({ nom: l.nom, y: Math.round(l.y), position: l.position })), video: d.lignes.diagnostic || null }) });
       const zip = await Zip.creerZip(fichiers);
       const base = (d.fichiers[0].name || "lecture").replace(/\.[^.]*$/, "");
       const a = document.createElement("a");

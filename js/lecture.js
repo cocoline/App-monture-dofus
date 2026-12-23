@@ -406,9 +406,27 @@
     });
   }
 
+  // Se place a l'instant t et attend que l'image de cet instant soit vraiment affichee.
+  // Avec le decodage materiel (Edge, Chrome sous Windows...), l'evenement "seeked" peut
+  // arriver avant la nouvelle image : on dessinerait encore l'ancienne. Quand le navigateur
+  // le permet, on attend donc aussi requestVideoFrameCallback (avec un delai maximal).
+  const attentes = { images: 0, delais: 0 };
   function allerA(video, t) {
     return new Promise((resoudre) => {
-      video.onseeked = () => resoudre();
+      let seeked = false, image = !video.requestVideoFrameCallback, fini = false;
+      const finir = () => {
+        if (fini || !seeked || !image) return;
+        fini = true;
+        resoudre();
+      };
+      if (!image) {
+        video.requestVideoFrameCallback(() => { image = true; attentes.images++; finir(); });
+      }
+      video.onseeked = () => {
+        seeked = true;
+        if (!image) setTimeout(() => { if (!image) { image = true; attentes.delais++; finir(); } }, 250);
+        finir();
+      };
       video.currentTime = t;
     });
   }
@@ -494,17 +512,23 @@
   // Revient a l'image de la video lue au premier passage. A un instant ou la liste defile,
   // le navigateur peut afficher l'image voisine (deja defilee) : on verifie donc que l'image
   // affichee est bien la meme, sinon on cherche parmi les images voisines celle qui l'est.
+  // Renvoie { exacte, image } : exacte = false si aucune image voisine n'est la meme
+  // (navigateur dont les sauts dans la video sont imprecis) ; image = l'image affichee.
   async function retrouverImage(video, zone, ctx, t, resume) {
     const IMAGE = 1 / 30;
     let meilleur = null;
     for (const dt of [0, IMAGE, -IMAGE, 2 * IMAGE, -2 * IMAGE, 3 * IMAGE, -3 * IMAGE, 5 * IMAGE, -5 * IMAGE]) {
       const instant = Math.min(Math.max(0, t + dt), Math.max(0, video.duration - 0.05));
       await allerA(video, instant);
-      const d = ecartDecale(resume, resumer(grisZone(video, zone, ctx)), 0);
-      if (d !== null && d < 6) return;
+      const im = grisZone(video, zone, ctx);
+      const cour = { im, resume: resumer(im) };
+      const d = ecartDecale(resume, cour.resume, 0);
+      if (d !== null && d < 6) return { exacte: true, image: cour };
       if (d !== null && (!meilleur || d < meilleur[0])) meilleur = [d, instant];
     }
     if (meilleur) await allerA(video, meilleur[1]);
+    const im = grisZone(video, zone, ctx);
+    return { exacte: false, image: { im, resume: resumer(im) } };
   }
 
   // Premiere image de la video, pour choisir la zone. Renvoie une URL d'image.
@@ -615,18 +639,30 @@
       cx.fillRect(0, 0, c.width, c.height);
       bandes.push({ a, b, canvas: c, ctx: cx });
     }
-    const vraiTemps = temps.slice();
+    const vraiTemps = temps.slice(), positionsCollees = positions.slice();
+    let corrections = 0;
     const utiles = morceaux.map((m, i) => (m.length ? i : -1)).filter((i) => i >= 0);
+    // Derniere image collee, avec sa position (sure) dans la liste.
+    let precedente = null;
     for (const [k, i] of utiles.entries()) {
-      await retrouverImage(video, zone, ctx, temps[i], resumes[i]);
+      const r = await retrouverImage(video, zone, ctx, temps[i], resumes[i]);
       vraiTemps[i] = video.currentTime;
       signaler({ etape: "assemblage", index: k, total: utiles.length });
+      // Image differente de celle du premier passage : on mesure sa vraie position par
+      // rapport a l'image collee juste avant, au lieu de la coller une ligne trop haut ou trop bas.
+      let pos = positions[i];
+      if (!r.exacte && precedente) {
+        pos = precedente.position + mesurerDefilement(precedente, r.image);
+        corrections++;
+      }
+      positionsCollees[i] = pos;
       for (const [Y0, Y1] of morceaux[i])
         for (const bd of bandes) {
-          const a = Math.max(Y0, bd.a), b = Math.min(Y1, bd.b);
+          const a = Math.max(Y0, bd.a, pos), b = Math.min(Y1, bd.b, pos + sh);
           if (a >= b) continue;
-          bd.ctx.drawImage(video, sx, sy + (a - positions[i]), sl, b - a, 0, a - bd.a, sl, b - a);
+          bd.ctx.drawImage(video, sx, sy + (a - pos), sl, b - a, 0, a - bd.a, sl, b - a);
         }
+      precedente = { ...r.image, position: pos };
     }
     URL.revokeObjectURL(video.src);
 
@@ -652,10 +688,10 @@
     // instant de l'image utilisee et hauteur de la ligne dans cette image (px).
     for (const l of resultat) {
       const i = imageDuBloc[Math.min(imageDuBloc.length - 1, Math.max(0, Math.floor(l.y / BLOC)))];
-      if (i !== undefined) l.position = { temps: vraiTemps[i], y: Math.round(sy + l.y - positions[i]) };
+      if (i !== undefined) l.position = { temps: vraiTemps[i], y: Math.round(sy + l.y - positionsCollees[i]) };
     }
     // Diagnostic (non affiche) : instants lus et position de chaque image dans la liste.
-    resultat.diagnostic = { temps, positions, hauteur: total };
+    resultat.diagnostic = { temps, positions, hauteur: total, attentes: { ...attentes }, corrections };
     return resultat;
   }
   const api = { analyserLigne, analyserCapture, fusionner, lireCaptures, lireVideo, apercuVideo };

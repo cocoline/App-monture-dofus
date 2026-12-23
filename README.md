@@ -26,9 +26,11 @@ La page ne communique avec aucun service (ni Claude, ni autre) : sa politique de
    (la même zone sert pour toutes les captures ou toute la vidéo).
 5. « Lire », vérifiez/corrigez les lignes lues, puis copiez ou téléchargez le JSON.
 6. Un nom illisible ou manquant ? « Télécharger le .zip » donne une archive avec la vidéo
-   (ou les captures) et `illisibles.txt` : chaque nom illisible avec son numéro de ligne,
-   l'instant de la vidéo (ou la capture) et sa hauteur en pixels dans l'image, ainsi que les
-   lignes voisines. Rien n'est envoyé : vous choisissez à qui transmettre ce fichier.
+   (ou les captures), `illisibles.txt` (chaque nom illisible avec son numéro de ligne,
+   l'instant de la vidéo ou la capture, sa hauteur en pixels dans l'image et les lignes
+   voisines), `lignes.txt` (toutes les lignes lues avec leur position, pour retrouver un nom
+   manquant) et `diagnostic.json` (défilement mesuré). Rien n'est envoyé : vous choisissez à
+   qui transmettre ce fichier.
 
 ## Règles appliquées
 
